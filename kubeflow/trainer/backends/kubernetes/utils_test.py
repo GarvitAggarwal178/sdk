@@ -13,6 +13,9 @@
 # limitations under the License.
 
 import os
+from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import time
 from unittest.mock import MagicMock, patch
@@ -54,6 +57,22 @@ def sample_train_func() -> None:
 def sample_train_func_kwargs(a: int, b: str, c: float) -> str:
     """Sample training function with kwargs."""
     return "ok"
+
+
+def print_plain() -> None:
+    print("Hello World")
+
+
+def print_dollar() -> None:
+    print("costs $5 in $HOME")
+
+
+def print_backticks() -> None:
+    print("run `echo hi`")
+
+
+def print_backslash() -> None:
+    print("C:\\new")
 
 
 # --------------------------
@@ -582,6 +601,54 @@ def test_get_command_using_train_func(test_case: TestCase):
 
     except Exception as e:
         assert type(e) is test_case.expected_error
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="plain source runs unchanged",
+            config={"func": print_plain},
+            expected_output="Hello World\n",
+        ),
+        TestCase(
+            name="dollar signs are not expanded by the shell",
+            config={"func": print_dollar},
+            expected_output="costs $5 in $HOME\n",
+        ),
+        TestCase(
+            name="backticks are not run as command substitution",
+            config={"func": print_backticks},
+            expected_output="run `echo hi`\n",
+        ),
+        TestCase(
+            name="backslashes are not collapsed by the shell",
+            config={"func": print_backslash},
+            expected_output="C:\\new\n",
+        ),
+    ],
+)
+def test_train_func_source_is_not_changed_by_shell(test_case: TestCase, tmp_path: Path) -> None:
+    """Run the generated command, since Bash could rewrite the source before Python sees it."""
+    command = utils.get_command_using_train_func(
+        runtime=_build_runtime(),
+        train_func=test_case.config["func"],
+        train_func_parameters=None,
+        pip_index_urls=constants.DEFAULT_PIP_INDEX_URLS,
+        packages_to_install=[],
+    )
+    (tmp_path / "python").symlink_to(sys.executable)
+    result = subprocess.run(
+        command,
+        cwd=tmp_path,
+        env={"PATH": f"{tmp_path}{os.pathsep}{os.defpath}", "HOME": "/home/test"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == test_case.expected_output
 
 
 @pytest.mark.parametrize(
